@@ -1,0 +1,44 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin';
+    }
+    function owns(uid) { return signedIn() && request.auth.uid == uid; }
+    function activeGuest() { return signedIn() && exists(/databases/$(database)/documents/guests/$(request.auth.uid)) && get(/databases/$(database)/documents/guests/$(request.auth.uid)).data.status == 'active'; }
+
+    match /admins/{uid} { allow read: if owns(uid) || isAdmin(); allow write: if false; }
+    match /invitationCodes/{code} {
+      allow get: if isAdmin() || (signedIn() && resource.data.used == false && (!('active' in resource.data) || resource.data.active != false));
+      allow list: if isAdmin(); allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (signedIn() && resource.data.used == false && (!('active' in resource.data) || resource.data.active != false) && request.resource.data.used == true && request.resource.data.claimedBy == request.auth.uid && request.resource.data.code == resource.data.code && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['used','claimedBy','claimedAt']));
+    }
+    match /guests/{uid} {
+      allow read: if owns(uid) || isAdmin();
+      allow create: if owns(uid) && request.resource.data.uid == uid && request.resource.data.status == 'active' && request.resource.data.username is string && request.resource.data.usernameLower is string && request.resource.data.invitationCode is string && getAfter(/databases/$(database)/documents/invitationCodes/$(request.resource.data.invitationCode)).data.claimedBy == uid;
+      allow update, delete: if isAdmin();
+    }
+    match /privateSettings/{id} { allow read: if isAdmin() || activeGuest(); allow write: if isAdmin(); }
+    match /foodStatus/{id} { allow read: if isAdmin() || activeGuest(); allow create, update, delete: if isAdmin(); }
+    match /announcements/{id} { allow read: if resource.data.active == true || isAdmin(); allow create, update, delete: if isAdmin(); }
+    match /eventSchedule/{id} { allow read: if isAdmin() || activeGuest(); allow create, update, delete: if isAdmin(); }
+    match /notifications/{id} { allow read: if isAdmin() || (activeGuest() && resource.data.active == true); allow create, update, delete: if isAdmin(); }
+    match /wishes/{id} {
+      allow create: if activeGuest() && request.resource.data.uid == request.auth.uid && request.resource.data.status == 'pending' && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 500;
+      allow read: if isAdmin() || (activeGuest() && resource.data.uid == request.auth.uid) || resource.data.status == 'approved'; allow update, delete: if isAdmin();
+    }
+    match /photos/{id} {
+      allow create: if false;
+      allow read: if isAdmin() || (activeGuest() && resource.data.uid == request.auth.uid) || (activeGuest() && resource.data.visibility == 'public' && resource.data.status == 'approved');
+      allow update, delete: if isAdmin();
+    }
+    match /supportTickets/{id} {
+      allow create: if (activeGuest() && request.resource.data.uid == request.auth.uid && request.resource.data.status == 'open' && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 1000) || (!signedIn() && request.resource.data.type == 'password-reset' && request.resource.data.uid == null && request.resource.data.username is string && request.resource.data.username.size() >= 3 && request.resource.data.username.size() <= 20 && request.resource.data.status == 'open');
+      allow read: if isAdmin() || (activeGuest() && resource.data.uid == request.auth.uid); allow update, delete: if isAdmin();
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
