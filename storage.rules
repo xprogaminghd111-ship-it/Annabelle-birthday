@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function activeGuest() {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/guests/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/guests/$(request.auth.uid)).data.status == 'active';
+    }
+    function isAdmin() {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/admins/$(request.auth.uid)).data.role == 'admin';
+    }
+    match /guest-photos/{uid}/{fileName} {
+      allow read: if (activeGuest() && request.auth.uid == uid) || isAdmin();
+      allow create: if activeGuest() && request.auth.uid == uid
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow update, delete: if isAdmin();
+    }
+  }
+}
